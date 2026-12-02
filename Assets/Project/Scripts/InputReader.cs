@@ -40,7 +40,7 @@ public class InputReader : MonoBehaviour
     void OnJumpStarted(InputAction.CallbackContext _)
     {
         JumpPressed?.Invoke();
-        Debug.Log("Jump Pressed");
+        //Debug.Log("Jump Pressed");
     } //=> JumpPressed?.Invoke();
     void OnJumpCanceled(InputAction.CallbackContext _) => JumpReleased?.Invoke();
     void OnDashStarted(InputAction.CallbackContext _) => DashPressed?.Invoke();
