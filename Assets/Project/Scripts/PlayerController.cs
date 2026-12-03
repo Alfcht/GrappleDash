@@ -28,7 +28,9 @@ public class PlayerController : MonoBehaviour
 
     Rigidbody2D rb;
     InputReader input;
-    float baseGravity, coyoteTimer, bufferTimer;
+    float baseGravity;
+    float coyoteTimer; 
+    float bufferTimer;
 
     void Awake()
     {
