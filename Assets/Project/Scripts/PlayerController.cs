@@ -194,6 +194,7 @@ public class PlayerController : MonoBehaviour
         dashCooldownTimer = stats.dashCooldown;
         dashAvailable = false;
         State = PlayerState.Dash;
+        Dashed?.Invoke();
     }
 
     void TickDash()

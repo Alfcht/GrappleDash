@@ -1,4 +1,3 @@
-using System;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -8,53 +7,46 @@ public class PlayerGrapple : MonoBehaviour
     [SerializeField] PlayerStats stats;
     [SerializeField] LayerMask anchorLayer;
     [SerializeField] LayerMask groundLayer;
+    PlayerController player; 
+    DistanceJoint2D joint;
+    public event System.Action Attached;
 
-    public event Action Attached;
-
-    PlayerController player;
     InputReader input;
     Rigidbody2D rb;
     LineRenderer rope;
-    DistanceJoint2D joint;
     Transform anchor;
-    float cooldownTimer;
 
     void Awake()
     {
-        player = GetComponent<PlayerController>();
         input = GetComponent<InputReader>();
         rb = GetComponent<Rigidbody2D>();
         rope = GetComponent<LineRenderer>();
         rope.positionCount = 2;
         rope.enabled = false;
+
+        player = GetComponent<PlayerController>();
     }
 
     void OnEnable()
     {
         input.GrapplePressed += Attach;
-        input.GrappleReleased += OnGrappleReleased;
-        input.JumpPressed += OnJumpPressed;
-        input.DashPressed += OnDashPressed;
+        input.GrappleReleased += Detach;
     }
 
     void OnDisable()
     {
         input.GrapplePressed -= Attach;
-        input.GrappleReleased -= OnGrappleReleased;
-        input.JumpPressed -= OnJumpPressed;
-        input.DashPressed -= OnDashPressed;
+        input.GrappleReleased -= Detach;
     }
-
-    void OnGrappleReleased() => Release(true);
-    void OnJumpPressed() => Release(true);
-    void OnDashPressed() => Release(false);
-    public void ForceRelease() => Release(false);
 
     void Attach()
     {
-        if (anchor != null || cooldownTimer > 0f || player.State == PlayerState.Dash) return;
+        if (anchor != null || player.State == PlayerState.Dash)
+        return;
         anchor = FindAnchor(GetAimDirection());
-        if (anchor == null) return;
+
+        if (anchor == null)
+        return;
 
         joint = gameObject.AddComponent<DistanceJoint2D>();
         joint.autoConfigureConnectedAnchor = false;
@@ -65,29 +57,12 @@ public class PlayerGrapple : MonoBehaviour
 
         player.SetGrappling(true);
         rope.enabled = true;
-        Attached?.Invoke();
     }
 
-    void Release(bool boost)
+    void Detach()
     {
-        if (anchor == null) return;
-
-        if (boost)
-            rb.linearVelocity = Vector2.ClampMagnitude(rb.linearVelocity * stats.releaseBoost, stats.maxReleaseSpeed);
-
-        if (joint != null) Destroy(joint);
-        joint = null;
-        anchor = null;
-        rope.enabled = false;
-        cooldownTimer = stats.grappleCooldown;
-        player.SetGrappling(false);
-    }
-
-    void FixedUpdate()
-    {
-        cooldownTimer -= Time.fixedDeltaTime;
-        if (joint == null) return;
-
+        if (joint == null)
+        return;
         rb.AddForce(Vector2.right * (input.Move.x * stats.swingForce));
 
         float reel = input.Move.y * stats.reelSpeed * Time.fixedDeltaTime;
@@ -115,7 +90,7 @@ public class PlayerGrapple : MonoBehaviour
     Transform FindAnchor(Vector2 aim)
     {
         Transform best = null;
-        float bestDot = 0.5f;
+        float bestDot = 0.5f;   // anchor must be within about 60 degrees of the aim
 
         foreach (var hit in Physics2D.OverlapCircleAll(rb.position, stats.grappleRange, anchorLayer))
         {
