@@ -1,8 +1,8 @@
 using UnityEngine;
 
-public enum PlayerState { Idle, Run, Jump, Fall, WallSlide, Dash }
+public enum PlayerState { Idle, Run, Jump, Fall, WallSlide, Dash, Grapple }
 
-[RequireComponent(typeof(Rigidbody2D), typeof(InputReader))]
+[RequireComponent(typeof(Rigidbody2D), typeof(BoxCollider2D), typeof(InputReader))]
 public class PlayerController : MonoBehaviour
 {
     [SerializeField] PlayerStats stats;
@@ -14,30 +14,37 @@ public class PlayerController : MonoBehaviour
     [SerializeField] Vector2 groundCheckSize = new(0.45f, 0.1f);
     [SerializeField] LayerMask groundLayer;
 
+    public event System.Action Jumped;
+    public event System.Action WallJumped;
+    public event System.Action Landed;
+    public event System.Action Dashed;
+
+
     public PlayerState State { get; private set; }
     public bool IsGrounded { get; private set; }
     public int Facing { get; private set; } = 1;
-    public int WallDir {get; private set; }
+    public int WallDir { get; private set; }
     public Vector2 Velocity => rb.linearVelocity;
+
+    Rigidbody2D rb;
     BoxCollider2D col;
+    InputReader input;
+    float baseGravity;
+    float coyoteTimer;
+    float bufferTimer;
     float lockTimer;
     float dashTimer;
     float dashCooldownTimer;
     Vector2 dashDir;
     bool dashAvailable = true;
 
-    Rigidbody2D rb;
-    InputReader input;
-    float baseGravity;
-    float coyoteTimer; 
-    float bufferTimer;
-
     void Awake()
     {
         rb = GetComponent<Rigidbody2D>();
+        col = GetComponent<BoxCollider2D>();
         input = GetComponent<InputReader>();
         baseGravity = rb.gravityScale;
-        col = GetComponent<BoxCollider2D>();
+        ApplyFacing();
     }
 
     void OnEnable()
@@ -57,21 +64,34 @@ public class PlayerController : MonoBehaviour
     void FixedUpdate()
     {
         CheckGround();
-        checkWall();
+        CheckWall();
         TickTimers();
 
-        if (State == PlayerState.Dash)
-            TickDash();
-        else
-        TickNormal();
+        switch (State)
+        {
+            case PlayerState.Dash:
+                TickDash();
+                break;
+            case PlayerState.Grapple:
+                break;   // PlayerGrapple drives motion
+            default:
+                TickNormal();
+                break;
+        }
 
         UpdateState();
     }
 
-    void CheckGround() =>
+    void CheckGround()
+    {
+        bool wasGrounded = IsGrounded;
         IsGrounded = Physics2D.OverlapBox(groundCheck.position, groundCheckSize, 0f, groundLayer);
-    
-    void checkWall()
+        if (!wasGrounded && IsGrounded)
+            Landed?.Invoke();
+    }
+        
+
+    void CheckWall()
     {
         Bounds b = col.bounds;
         const float depth = 0.08f;
@@ -87,7 +107,7 @@ public class PlayerController : MonoBehaviour
         else
             WallDir = 0;
     }
-    
+
     bool PushingIntoWall => WallDir != 0 && input.Move.x * WallDir > 0.01f;
 
     void TickTimers()
@@ -95,7 +115,6 @@ public class PlayerController : MonoBehaviour
         coyoteTimer = IsGrounded ? stats.coyoteTime : coyoteTimer - Time.fixedDeltaTime;
         bufferTimer -= Time.fixedDeltaTime;
         lockTimer -= Time.fixedDeltaTime;
-
         dashCooldownTimer -= Time.fixedDeltaTime;
 
         if (IsGrounded && dashCooldownTimer <= 0f)
@@ -112,14 +131,14 @@ public class PlayerController : MonoBehaviour
 
     void Run()
     {
-        if (lockTimer > 0f) 
+        if (lockTimer > 0f)
             return;
 
         float x = input.Move.x;
         if (Mathf.Abs(x) > 0.01f)
         {
             Facing = x > 0f ? 1 : -1;
-            applyFacing();
+            ApplyFacing();
         }
 
         float target = x * stats.maxSpeed;
@@ -130,14 +149,43 @@ public class PlayerController : MonoBehaviour
 
     void OnJumpPressed() => bufferTimer = stats.jumpBufferTime;
 
+    void OnJumpReleased()
+    {
+        if (State != PlayerState.Jump) return;
+        rb.linearVelocity = new Vector2(rb.linearVelocity.x, rb.linearVelocity.y * stats.jumpCutMultiplier);
+    }
+
+    void TryJump()
+    {
+        if (bufferTimer <= 0f)
+            return;
+
+        if (coyoteTimer > 0f)
+        {
+            rb.linearVelocity = new Vector2(rb.linearVelocity.x, stats.jumpVelocity);
+            Jumped?.Invoke();
+        }
+        else if (!IsGrounded && WallDir != 0)
+        {
+            rb.linearVelocity = new Vector2(-WallDir * stats.wallJumpVelocity.x, stats.wallJumpVelocity.y);
+            Facing = -WallDir;
+            ApplyFacing();
+            lockTimer = stats.wallJumpLockTime;
+            WallJumped?.Invoke();
+        }
+        else
+            return;
+
+        bufferTimer = coyoteTimer = 0f;
+    }
+
     void OnDashPressed()
     {
-        if (State == PlayerState.Dash || dashCooldownTimer > 0 || !dashAvailable)
+        if (State == PlayerState.Dash || dashCooldownTimer > 0f || !dashAvailable)
             return;
-        
-        Vector2 dir = input.Move;
 
-        if (IsGrounded && dir.y <0f)
+        Vector2 dir = input.Move;
+        if (IsGrounded && dir.y < 0f)
             dir.y = 0f;
 
         dashDir = dir.sqrMagnitude > 0.01f ? dir.normalized : new Vector2(Facing, 0f);
@@ -156,43 +204,30 @@ public class PlayerController : MonoBehaviour
 
         if (dashTimer <= 0f)
         {
-            rb.linearVelocity *= 0.4f;
+            rb.linearVelocity *= 0.4f;   // keep a bit of momentum
             State = PlayerState.Fall;
         }
     }
-    void OnJumpReleased()
+
+    public void SetGrappling(bool on)
     {
-        if (State != PlayerState.Jump) return;
-        rb.linearVelocity = new Vector2(rb.linearVelocity.x, rb.linearVelocity.y * stats.jumpCutMultiplier);
-    }
-
-    void TryJump()
-    {
-        if (bufferTimer <= 0f)
-            return;
-        if (coyoteTimer > 0f)
+        if (on)
         {
-            rb.linearVelocity = new Vector2(rb.linearVelocity.x, stats.jumpVelocity);
+            State = PlayerState.Grapple;
+            rb.gravityScale = baseGravity;
+            dashAvailable = true;        // reward chaining grapple into dash
         }
-        else if (!IsGrounded && WallDir != 0)
+        else if (State == PlayerState.Grapple)
         {
-            rb.linearVelocity = new Vector2(-WallDir * stats.wallJumpVelocity.x, stats.wallJumpVelocity.y);
-            Facing = -WallDir;
-
-            if(sprite) sprite.flipX = Facing < 0;
-            lockTimer = stats.wallJumpLockTime;
+            State = PlayerState.Fall;
         }
-        else
-            return;
-
-        bufferTimer = coyoteTimer = 0f;
     }
 
     void WallSlide()
     {
         if (IsGrounded || !PushingIntoWall || rb.linearVelocity.y >= 0f)
             return;
-        
+
         float vy = Mathf.Max(rb.linearVelocity.y, -stats.wallSlideSpeed);
         rb.linearVelocity = new Vector2(rb.linearVelocity.x, vy);
     }
@@ -205,18 +240,15 @@ public class PlayerController : MonoBehaviour
         rb.linearVelocity = new Vector2(rb.linearVelocity.x, vy);
     }
 
-    
-
-    void applyFacing()
+    void ApplyFacing()
     {
-        if (!sprite)
-        return;
+        if (!sprite) return;
         sprite.flipX = spriteFacesLeft ? Facing > 0 : Facing < 0;
     }
 
     void UpdateState()
     {
-        if (State == PlayerState.Dash)
+        if (State == PlayerState.Dash || State == PlayerState.Grapple)
             return;
 
         if (IsGrounded)
